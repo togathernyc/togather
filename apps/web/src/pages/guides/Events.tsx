@@ -95,6 +95,8 @@ export function Events() {
             <strong>Invites by text and push.</strong> Invite group members and
             they get an SMS <em>and</em> a push invitation. If turnout's thin,
             fire off another manual reminder round to whoever hasn't responded.
+            Each send reaches up to 50 people — for a bigger group, invite the
+            next 50 once the first batch is out.
           </Step>
           <Step n={2}>
             <strong>RSVPs with plus-ones.</strong> Response options are
@@ -108,7 +110,8 @@ export function Events() {
           <Step n={3}>
             <strong>Text blasts.</strong> Message everyone who's going or
             interested by SMS in one shot — the same message also posts to the
-            event's activity feed.
+            event's activity feed. Blasts go to up to 50 people, so an event
+            with more than 50 RSVPs can't be texted in one blast.
           </Step>
           <Step n={4}>
             <strong>Event chat.</strong> Flip on an optional chat scoped to just

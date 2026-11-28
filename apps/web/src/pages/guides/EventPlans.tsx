@@ -215,6 +215,8 @@ export function EventPlans() {
           how many people are awaiting a reply, and teams you manage are ticked
           for you — so the worship lead sending their own requests doesn't text
           the production roster too. Tick another team to include it as well.
+          One publish can text up to 50 people; if more are waiting, publish a
+          team or two at a time.
         </P>
 
         <P>
