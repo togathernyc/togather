@@ -21,6 +21,8 @@ import {
 } from "@services/api/convex";
 import type { Id } from "@services/api/convex";
 import { DEFAULT_PRIMARY_COLOR } from "@utils/styles";
+import { errorMessage, showAlert } from "@utils/error-handling";
+import { MAX_SMS_BLAST_RECIPIENTS } from "@togather/shared/config";
 import { useTheme } from "@hooks/useTheme";
 
 interface InviteGroupMembersSheetProps {
@@ -72,8 +74,9 @@ export function InviteGroupMembersSheet({
     api.functions.eventInvites.initiate,
   );
 
-  // Seed the selection: all members who have a phone, haven't been invited,
-  // and haven't RSVP'd. Runs once per open.
+  // Seed the selection: members who have a phone, haven't been invited, and
+  // haven't RSVP'd — at most MAX_SMS_BLAST_RECIPIENTS of them, since the
+  // server refuses a bigger send. Runs once per open.
   React.useEffect(() => {
     if (!visible) {
       setInitialized(false);
@@ -89,6 +92,7 @@ export function InviteGroupMembersSheet({
       // Self is included in the roster (for test sends) but excluded from
       // the default selection so a routine "Invite everyone" tap doesn't
       // text the host themselves.
+      if (defaultIds.size >= MAX_SMS_BLAST_RECIPIENTS) break;
       if (reachable && !m.alreadyInvited && !m.alreadyRsvped && !m.isSelf) {
         defaultIds.add(m.userId);
       }
@@ -135,7 +139,20 @@ export function InviteGroupMembersSheet({
       .every((m) => selectedIds.has(m.userId));
   }, [members, selectedIds]);
 
+  // When more members are eligible than one send allows, Select All picks
+  // the first MAX_SMS_BLAST_RECIPIENTS; the rest go in a later send (they
+  // stay eligible because they haven't been invited yet).
+  const overSmsCap = eligibleCount > MAX_SMS_BLAST_RECIPIENTS;
+  const atSmsCap = selectedIds.size >= MAX_SMS_BLAST_RECIPIENTS;
+
   const toggle = (userId: string) => {
+    if (!selectedIds.has(userId) && atSmsCap) {
+      showAlert(
+        "Limit reached",
+        `You can invite up to ${MAX_SMS_BLAST_RECIPIENTS} people at a time. Send these, then invite the rest.`,
+      );
+      return;
+    }
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(userId)) next.delete(userId);
@@ -147,9 +164,12 @@ export function InviteGroupMembersSheet({
   const toggleAllEligible = () => {
     if (!members) return;
     setSelectedIds((prev) => {
-      if (allEligibleSelected) return new Set();
+      if (allEligibleSelected || prev.size >= MAX_SMS_BLAST_RECIPIENTS) {
+        return new Set();
+      }
       const next = new Set(prev);
       for (const m of members) {
+        if (next.size >= MAX_SMS_BLAST_RECIPIENTS) break;
         const reachable = m.hasPhone || m.hasPushTokens;
         if (reachable && !m.alreadyInvited && !m.alreadyRsvped && !m.isSelf) {
           next.add(m.userId);
@@ -174,6 +194,13 @@ export function InviteGroupMembersSheet({
   const handleSendPress = () => {
     if (selectedIds.size === 0) {
       Alert.alert("No one selected", "Pick at least one member to invite.");
+      return;
+    }
+    if (selectedIds.size > MAX_SMS_BLAST_RECIPIENTS) {
+      showAlert(
+        "Too many people",
+        `You can invite up to ${MAX_SMS_BLAST_RECIPIENTS} people at a time. Unselect some and try again.`,
+      );
       return;
     }
     setConfirming(true);
@@ -205,7 +232,10 @@ export function InviteGroupMembersSheet({
       }, 350);
     } catch (err) {
       console.error("Invite send error:", err);
-      Alert.alert("Error", "Failed to send invites. Please try again.");
+      Alert.alert(
+        "Error",
+        errorMessage(err, "Failed to send invites. Please try again."),
+      );
     } finally {
       setSending(false);
     }
@@ -295,13 +325,21 @@ export function InviteGroupMembersSheet({
                   disabled={eligibleCount === 0}
                 >
                   <Checkbox
-                    checked={allEligibleSelected && eligibleCount > 0}
+                    checked={
+                      eligibleCount > 0 &&
+                      (allEligibleSelected || (overSmsCap && atSmsCap))
+                    }
                     color={DEFAULT_PRIMARY_COLOR}
                   />
                   <Text style={[styles.selectAllText, { color: colors.text }]}>
-                    Select all ({eligibleCount} with phone)
+                    {overSmsCap
+                      ? `Select first ${MAX_SMS_BLAST_RECIPIENTS} (of ${eligibleCount} with phone)`
+                      : `Select all (${eligibleCount} with phone)`}
                   </Text>
                 </TouchableOpacity>
+                <Text style={[styles.capHint, { color: colors.textSecondary }]}>
+                  {`Invites go to up to ${MAX_SMS_BLAST_RECIPIENTS} people at a time.`}
+                </Text>
 
                 {members === undefined && (
                   <View style={styles.loadingRow}>
@@ -635,6 +673,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   selectAllText: { fontSize: 14, fontWeight: "500" },
+  capHint: { fontSize: 12, paddingBottom: 8 },
 
   loadingRow: { paddingVertical: 20, alignItems: "center" },
   emptyText: { fontSize: 14, paddingVertical: 16, textAlign: "center" },

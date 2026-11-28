@@ -17,6 +17,8 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAuthenticatedMutation, api } from "@services/api/convex";
 import type { Id } from "@services/api/convex";
 import { DEFAULT_PRIMARY_COLOR } from "@utils/styles";
+import { errorMessage } from "@utils/error-handling";
+import { MAX_SMS_BLAST_RECIPIENTS } from "@togather/shared/config";
 import { useTheme } from "@hooks/useTheme";
 
 interface EventBlastSheetProps {
@@ -61,7 +63,12 @@ export function EventBlastSheet({
       onClose();
       Alert.alert("Text blast sent", "Your message is on its way.");
     } catch (error) {
-      Alert.alert("Error", "Failed to send message. Please try again.");
+      // The server refuses blasts to more than MAX_SMS_BLAST_RECIPIENTS
+      // people with a readable ConvexError; show it instead of a generic one.
+      Alert.alert(
+        "Error",
+        errorMessage(error, "Failed to send message. Please try again."),
+      );
       console.error("Blast send error:", error);
     } finally {
       setIsSending(false);
@@ -120,7 +127,7 @@ export function EventBlastSheet({
               keyboardDismissMode="interactive"
             >
               <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-                Text everyone going to or interested in {eventTitle}. The message will also post to the event's Activity feed.
+                Text everyone going to or interested in {eventTitle}. The message will also post to the event's Activity feed. Text blasts can go to up to {MAX_SMS_BLAST_RECIPIENTS} people at a time.
               </Text>
 
               {/* Message Input */}

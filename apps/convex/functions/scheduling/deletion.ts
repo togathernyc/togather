@@ -34,6 +34,7 @@ import { internal } from "../../_generated/api";
 import { requireAuth } from "../../lib/auth";
 import { purgeSyncedMembers } from "./teamChannelSync";
 import { requireGroupScheduler } from "./permissions";
+import { MAX_SMS_BLAST_RECIPIENTS } from "@togather/shared/config";
 
 /**
  * A person who lost a role on a specific upcoming event — the unit the
@@ -354,6 +355,16 @@ export const notifyRoleRemovals = internalAction({
       { removed: args.removed },
     );
 
+    // One action = one fan-out: over MAX_SMS_BLAST_RECIPIENTS messages, skip
+    // the texts entirely (the deletion itself already happened) rather than
+    // texting only the first N.
+    if (targets.length > MAX_SMS_BLAST_RECIPIENTS) {
+      console.warn(
+        `[notifyRoleRemovals] Skipping SMS: ${targets.length} messages exceeds MAX_SMS_BLAST_RECIPIENTS (${MAX_SMS_BLAST_RECIPIENTS})`,
+      );
+      return { smsSent: 0, skippedOverCap: true };
+    }
+
     let smsSent = 0;
     for (const t of targets) {
       const eventDate = new Date(t.eventDate).toLocaleDateString("en-US", {
@@ -373,7 +384,7 @@ export const notifyRoleRemovals = internalAction({
         // Best-effort: a failed text must not abort the rest of the fan-out.
       }
     }
-    return { smsSent };
+    return { smsSent, skippedOverCap: false };
   },
 });
 

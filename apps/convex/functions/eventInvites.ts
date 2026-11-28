@@ -8,7 +8,7 @@
  * and in tracking per-recipient state.
  */
 
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   query,
   mutation,
@@ -22,12 +22,29 @@ import { requireAuth } from "../lib/auth";
 import { canEditMeeting } from "../lib/meetingPermissions";
 import { now, getMediaUrl } from "../lib/utils";
 import { getCurrentEnvironment } from "../lib/notifications/send";
-import { DOMAIN_CONFIG } from "@togather/shared/config";
+import {
+  DOMAIN_CONFIG,
+  MAX_SMS_BLAST_RECIPIENTS,
+  smsBlastLimitMessage,
+} from "@togather/shared/config";
 
 // 24h cooldown between sends to the same recipient for a given meeting.
 const REINVITE_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 // Twilio SMS hard cap.
 const SMS_MAX_LEN = 1600;
+
+/**
+ * Refuse one invite/re-invite call that would text more than
+ * MAX_SMS_BLAST_RECIPIENTS people. Counted on the distinct requested ids,
+ * before any rows are written, so the sender gets a clear error instead of a
+ * partial send.
+ */
+function assertWithinSmsBlastCap(recipientUserIds: Id<"users">[]) {
+  const count = new Set(recipientUserIds).size;
+  if (count > MAX_SMS_BLAST_RECIPIENTS) {
+    throw new ConvexError(smsBlastLimitMessage(count));
+  }
+}
 
 // ============================================================================
 // Queries
@@ -207,6 +224,7 @@ export const listGroupMembersForInvite = query({
  * Create invite rows and schedule the send.
  *
  * - Validates auth + canEditMeeting
+ * - Refuses more than MAX_SMS_BLAST_RECIPIENTS recipients per call
  * - Validates each recipient is an active member of the meeting's group
  * - Dedupes: skips recipients with an existing invite row
  * - Inserts pending rows, schedules the send action
@@ -231,6 +249,8 @@ export const initiate = mutation({
         "Only the event creator, group leaders, or community admins can invite members",
       );
     }
+
+    assertWithinSmsBlastCap(args.recipientUserIds);
 
     const channels =
       args.channels && args.channels.length > 0 ? args.channels : ["push", "sms"];
@@ -330,6 +350,7 @@ export const initiate = mutation({
  * Re-send invites to a subset of already-invited recipients.
  *
  * - canEditMeeting required
+ * - Refuses more than MAX_SMS_BLAST_RECIPIENTS recipients per call
  * - Enforces REINVITE_COOLDOWN_MS per recipient
  * - Increments inviteRound, refreshes personalNote if provided, resets status
  * - Schedules the same send action
@@ -352,6 +373,8 @@ export const reinvite = mutation({
         "Only the event creator, group leaders, or community admins can re-invite members",
       );
     }
+
+    assertWithinSmsBlastCap(args.recipientUserIds);
 
     const personalNote = args.personalNote?.trim() || undefined;
     const ts = now();
