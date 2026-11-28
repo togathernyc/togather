@@ -34,7 +34,11 @@ import {
 } from "../../lib/utils";
 import { COMMUNITY_ROLES } from "../../lib/permissions";
 import { isLeaderRole } from "../../lib/helpers";
-import { DOMAIN_CONFIG } from "@togather/shared/config";
+import {
+  DOMAIN_CONFIG,
+  MAX_SMS_BLAST_RECIPIENTS,
+  smsBlastLimitMessage,
+} from "@togather/shared/config";
 import {
   requireTeamGroupMember,
   requirePlanScheduler,
@@ -1110,11 +1114,6 @@ export const markPublished = internalMutation({
       await requirePlanScheduler(ctx, args.planId, args.callerId);
     }
 
-    await ctx.db.patch(args.planId, {
-      status: "published",
-      updatedAt: Date.now(),
-    });
-
     const allAssignments = await ctx.db
       .query("roleAssignments")
       .withIndex("by_plan", (q) => q.eq("planId", args.planId))
@@ -1123,6 +1122,20 @@ export const markPublished = internalMutation({
     const requestCount = assignments.filter(
       (a) => a.status === "unconfirmed",
     ).length;
+
+    // Each unconfirmed assignment gets a request text, so refuse a publish
+    // that would text more than MAX_SMS_BLAST_RECIPIENTS at once. Leaders
+    // with a bigger roster publish team by team (`teamIds`).
+    if (requestCount > MAX_SMS_BLAST_RECIPIENTS) {
+      throw new ConvexError(
+        `${smsBlastLimitMessage(requestCount)} Publish one team at a time.`,
+      );
+    }
+
+    await ctx.db.patch(args.planId, {
+      status: "published",
+      updatedAt: Date.now(),
+    });
 
     // Schedule the automatic 4-day / 1-day "still unconfirmed?" nudges.
     // Only worth scheduling if someone hasn't responded yet. The reminders
@@ -1378,8 +1391,17 @@ export const sendUnconfirmedReminders = internalAction({
     }
 
     // --- SMS — best-effort ------------------------------------------------
+    // Over MAX_SMS_BLAST_RECIPIENTS the whole SMS leg is skipped (push +
+    // inbox still go out) rather than texting only the first N.
     let smsSent = 0;
-    for (const recipient of recipients) {
+    const reminderSmsCount = recipients.filter((r) => r.phone).length;
+    const reminderSmsOverCap = reminderSmsCount > MAX_SMS_BLAST_RECIPIENTS;
+    if (reminderSmsOverCap) {
+      console.warn(
+        `[sendUnconfirmedReminders] Skipping SMS: ${reminderSmsCount} recipients exceeds MAX_SMS_BLAST_RECIPIENTS (${MAX_SMS_BLAST_RECIPIENTS})`,
+      );
+    }
+    for (const recipient of reminderSmsOverCap ? [] : recipients) {
       if (!recipient.phone) continue;
       try {
         await ctx.runAction(internal.functions.auth.phoneOtp.sendSMS, {
@@ -1698,9 +1720,20 @@ export const sendAssignmentRequests = internalAction({
       pushSent = pushResult.success ? pushNotifications.length : 0;
     }
 
+    // Backstop for the cap `markPublished` enforces: over
+    // MAX_SMS_BLAST_RECIPIENTS, skip both SMS legs entirely (push + inbox
+    // still go out) rather than texting only the first N.
+    const requestSmsCount = targets.recipients.filter((r) => r.phone).length;
+    const requestSmsOverCap = requestSmsCount > MAX_SMS_BLAST_RECIPIENTS;
+    if (requestSmsOverCap) {
+      console.warn(
+        `[sendAssignmentRequests] Skipping SMS: ${requestSmsCount} recipients exceeds MAX_SMS_BLAST_RECIPIENTS (${MAX_SMS_BLAST_RECIPIENTS})`,
+      );
+    }
+
     // --- SMS — real users: accept/decline -------------------------------
     let smsSent = 0;
-    for (const recipient of realRecipients) {
+    for (const recipient of requestSmsOverCap ? [] : realRecipients) {
       if (!recipient.phone) continue;
       const smsBody =
         `You're scheduled for ${recipient.roleName} at ${targets.title} ` +
@@ -1721,7 +1754,7 @@ export const sendAssignmentRequests = internalAction({
     // (they don't have the app yet). Phone-OTP claim path links the
     // placeholder to the new account on signup so the assignment is preserved.
     let invitesSent = 0;
-    for (const recipient of placeholderRecipients) {
+    for (const recipient of requestSmsOverCap ? [] : placeholderRecipients) {
       if (!recipient.phone) continue;
       const smsBody =
         `${targets.publisherFirstName} added you to ${recipient.teamName} ` +

@@ -5,8 +5,9 @@
  * RSVPed "Going" or "Maybe" to an event. Blasts are recorded for history.
  */
 
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { query, mutation, internalQuery, internalMutation, internalAction } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { requireAuth } from "../lib/auth";
@@ -14,7 +15,11 @@ import { resolveChannelCommunityId } from "../lib/messaging/communityScope";
 import { canEditMeeting } from "../lib/meetingPermissions";
 import { NOTIFIED_RSVP_OPTION_IDS, isAttendingRsvpOption } from "../lib/meetingConfig";
 import { now, getMediaUrl } from "../lib/utils";
-import { DOMAIN_CONFIG } from "@togather/shared/config";
+import {
+  DOMAIN_CONFIG,
+  MAX_SMS_BLAST_RECIPIENTS,
+  smsBlastLimitMessage,
+} from "@togather/shared/config";
 
 // ============================================================================
 // Queries
@@ -101,6 +106,16 @@ export const initiate = mutation({
       throw new Error(
         "Only the event creator, group leaders, or community admins can message attendees"
       );
+    }
+
+    // Refuse SMS blasts to more than MAX_SMS_BLAST_RECIPIENTS people. The
+    // audience is every Going/Maybe RSVP, so check it here where we can
+    // still throw back to the sender instead of texting everyone.
+    if (args.channels.includes("sms")) {
+      const audience = await loadNotifiedRsvpUserIds(ctx, args.meetingId);
+      if (audience.length > MAX_SMS_BLAST_RECIPIENTS) {
+        throw new ConvexError(smsBlastLimitMessage(audience.length));
+      }
     }
 
     // Schedule the send action
@@ -225,8 +240,16 @@ export const send = internalAction({
       }
     }
 
-    // Send SMS
-    if (args.channels.includes("sms")) {
+    // Send SMS. Backstop for the cap `initiate` enforces: RSVPs can arrive
+    // between initiate and this run, so re-check and skip the SMS leg
+    // entirely (never text just the first N) if the audience grew past it.
+    const smsOverCap = rsvpUserIds.length > MAX_SMS_BLAST_RECIPIENTS;
+    if (args.channels.includes("sms") && smsOverCap) {
+      console.warn(
+        `[eventBlasts.send] Skipping SMS: ${rsvpUserIds.length} recipients exceeds MAX_SMS_BLAST_RECIPIENTS (${MAX_SMS_BLAST_RECIPIENTS})`,
+      );
+    }
+    if (args.channels.includes("sms") && !smsOverCap) {
       const userPhones: Array<{ userId: string; phone: string | null }> =
         await ctx.runQuery(internal.functions.eventBlasts.getUserPhones, {
           userIds: rsvpUserIds,
@@ -299,24 +322,32 @@ export const getRsvpUserIds = internalQuery({
     meetingId: v.id("meetings"),
     optionIds: v.array(v.number()),
   },
-  handler: async (ctx, args) => {
-    const meeting = await ctx.db.get(args.meetingId);
-    const rsvpOptions = meeting?.rsvpOptions;
-    const allowed = new Set(args.optionIds);
-    const rsvps = await ctx.db
-      .query("meetingRsvps")
-      .withIndex("by_meeting", (q) => q.eq("meetingId", args.meetingId))
-      .collect();
-
-    return rsvps
-      .filter(
-        (r) =>
-          allowed.has(r.rsvpOptionId) &&
-          isAttendingRsvpOption(r.rsvpOptionId, rsvpOptions),
-      )
-      .map((r) => r.userId);
-  },
+  handler: async (ctx, args) =>
+    loadNotifiedRsvpUserIds(ctx, args.meetingId, args.optionIds),
 });
+
+/** Shared by `initiate` (cap check) and `getRsvpUserIds` (the send's audience). */
+async function loadNotifiedRsvpUserIds(
+  ctx: QueryCtx,
+  meetingId: Id<"meetings">,
+  optionIds: number[] = NOTIFIED_RSVP_OPTION_IDS,
+): Promise<Id<"users">[]> {
+  const meeting = await ctx.db.get(meetingId);
+  const rsvpOptions = meeting?.rsvpOptions;
+  const allowed = new Set(optionIds);
+  const rsvps = await ctx.db
+    .query("meetingRsvps")
+    .withIndex("by_meeting", (q) => q.eq("meetingId", meetingId))
+    .collect();
+
+  return rsvps
+    .filter(
+      (r) =>
+        allowed.has(r.rsvpOptionId) &&
+        isAttendingRsvpOption(r.rsvpOptionId, rsvpOptions),
+    )
+    .map((r) => r.userId);
+}
 
 /**
  * Get sender info (name, profile photo) for blast notifications

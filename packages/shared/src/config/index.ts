@@ -39,3 +39,5 @@ export interface DomainConfig {
 }
 
 export const DOMAIN_CONFIG: DomainConfig = domain.DOMAIN_CONFIG;
+
+export { MAX_SMS_BLAST_RECIPIENTS, smsBlastLimitMessage } from "./smsLimits";
