@@ -21,7 +21,7 @@ import {
 } from "@services/api/convex";
 import type { Id } from "@services/api/convex";
 import { DEFAULT_PRIMARY_COLOR } from "@utils/styles";
-import { errorMessage } from "@utils/error-handling";
+import { errorMessage, showAlert } from "@utils/error-handling";
 import { MAX_SMS_BLAST_RECIPIENTS } from "@togather/shared/config";
 import { useTheme } from "@hooks/useTheme";
 
@@ -147,7 +147,7 @@ export function InviteGroupMembersSheet({
 
   const toggle = (userId: string) => {
     if (!selectedIds.has(userId) && atSmsCap) {
-      Alert.alert(
+      showAlert(
         "Limit reached",
         `You can invite up to ${MAX_SMS_BLAST_RECIPIENTS} people at a time. Send these, then invite the rest.`,
       );
@@ -197,7 +197,7 @@ export function InviteGroupMembersSheet({
       return;
     }
     if (selectedIds.size > MAX_SMS_BLAST_RECIPIENTS) {
-      Alert.alert(
+      showAlert(
         "Too many people",
         `You can invite up to ${MAX_SMS_BLAST_RECIPIENTS} people at a time. Unselect some and try again.`,
       );

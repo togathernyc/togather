@@ -1813,7 +1813,8 @@ export const sendAssignmentRequests = internalAction({
             ...((tokensByUser.get(recipient.userId)?.length ?? 0) > 0
               ? ["push"]
               : []),
-            ...(recipient.phone ? ["sms"] : []),
+            // Only claim SMS when we actually attempted it.
+            ...(recipient.phone && !requestSmsOverCap ? ["sms"] : []),
           ],
         })),
       },

@@ -112,6 +112,23 @@ describe("scheduling SMS blast cap", () => {
     expect(plan?.status).toBe("published");
   });
 
+  it("request fan-out over the cap skips SMS and doesn't log it as sent", async () => {
+    const { t, world, planId, eventDate } = await setup();
+    await seedUnconfirmed(t, world, planId, eventDate, MAX_SMS_BLAST_RECIPIENTS + 1);
+
+    const result = await t.action(
+      internal.functions.scheduling.assignments.sendAssignmentRequests,
+      { planId, publisherId: world.groupLeaderId },
+    );
+    expect(result.smsSent).toBe(0);
+
+    const logs = await t.run((ctx) =>
+      ctx.db.query("assignmentRequestLog").collect(),
+    );
+    expect(logs.length).toBe(MAX_SMS_BLAST_RECIPIENTS + 1);
+    expect(logs.some((l) => l.channels.includes("sms"))).toBe(false);
+  });
+
   it("skips role-removal texts entirely over the cap", async () => {
     const { t, world, planId, eventDate } = await setup();
     const userIds = await seedUnconfirmed(
