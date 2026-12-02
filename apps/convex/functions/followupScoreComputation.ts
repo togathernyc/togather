@@ -20,6 +20,7 @@ import {
 import { internal } from "../_generated/api";
 import { Id } from "../_generated/dataModel";
 import { getMediaUrl } from "../lib/utils";
+import { shouldSkipScoreRefresh } from "../lib/scoreRefreshGuard";
 import type { ScoreConfig } from "./followupScoring";
 import { DEFAULT_SCORE_CONFIG } from "./followupScoring";
 
@@ -735,6 +736,10 @@ export const setFollowupRefreshFailed = internalMutation({
 export const dailyRefreshAllScores = internalAction({
   args: {},
   handler: async (ctx) => {
+    if (shouldSkipScoreRefresh()) {
+      console.log("[followup-score-refresh] Skipped: non-production deployment");
+      return;
+    }
     const groupIds: Id<"groups">[] = await ctx.runQuery(
       internal.functions.followupScoreComputation.getAllGroupIds,
       {}
