@@ -26,6 +26,7 @@ import {
 import { internal } from "../_generated/api";
 import { Id } from "../_generated/dataModel";
 import { now, getMediaUrl, safeSliceForJson, getWeekStart } from "../lib/utils";
+import { shouldSkipScoreRefresh } from "../lib/scoreRefreshGuard";
 import {
   extractSystemRawValues,
   calculateAllSystemScores,
@@ -1349,6 +1350,10 @@ export const syncCommunityFieldToGroups = internalMutation({
 export const dailyRefreshAllCommunityScores = internalAction({
   args: {},
   handler: async (ctx) => {
+    if (shouldSkipScoreRefresh()) {
+      console.log("[community-score-refresh] Skipped: non-production deployment");
+      return;
+    }
     const communityIds: Id<"communities">[] = await ctx.runQuery(
       internal.functions.communityScoreComputation.getAllCommunityIds,
       {}
